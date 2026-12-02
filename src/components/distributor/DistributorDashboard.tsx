@@ -41,6 +41,7 @@ import {
 } from '../../api/portalApi'
 import { useChartTheme } from '../../context/ThemeContext'
 import { useAsyncData } from '../../hooks/useAsyncData'
+import { refreshDistributorOrders, useDistributorOrdersVersion } from '../../hooks/useNavBadges'
 import { ApiError } from '../../types/auth'
 import { formatInr } from '../../utils/currency'
 import ChartSkeleton from '../common/ChartSkeleton'
@@ -175,9 +176,10 @@ function OffersCarousel() {
 
 function PendingApprovals() {
   const navigate = useNavigate()
+  const ordersVersion = useDistributorOrdersVersion()
   const pending = useAsyncData<OrderListItem[]>(
     () => fetchPendingApprovalOrders(),
-    [],
+    [ordersVersion],
     'dist-dashboard:pending-approval',
   )
   const [resolved, setResolved] = useState<Record<string, 'approved' | 'rejected'>>({})
@@ -190,6 +192,7 @@ function PendingApprovals() {
     try {
       await (action === 'approve' ? approvePendingOrder(name) : rejectPendingOrder(name))
       setResolved((prev) => ({ ...prev, [name]: action === 'approve' ? 'approved' : 'rejected' }))
+      refreshDistributorOrders()
     } catch (err) {
       setActionError(err instanceof ApiError ? err.message : 'Could not update the order.')
     } finally {
@@ -267,7 +270,12 @@ function PendingApprovals() {
 
 function RecentOrders() {
   const navigate = useNavigate()
-  const recent = useAsyncData(() => fetchPortalOrders({ page: 1, pageSize: 8 }), [], 'dist-dashboard:recent-orders')
+  const ordersVersion = useDistributorOrdersVersion()
+  const recent = useAsyncData(
+    () => fetchPortalOrders({ page: 1, pageSize: 8 }),
+    [ordersVersion],
+    'dist-dashboard:recent-orders',
+  )
 
   return (
     <SectionCard
@@ -316,7 +324,8 @@ function RecentOrders() {
 export default function DistributorDashboard() {
   const { grid, axis, tooltip } = useChartTheme()
   const navigate = useNavigate()
-  const dashboard = useAsyncData<PortalDashboard>(() => fetchPortalDashboard(), [], 'dist-dashboard:main')
+  const ordersVersion = useDistributorOrdersVersion()
+  const dashboard = useAsyncData<PortalDashboard>(() => fetchPortalDashboard(), [ordersVersion], 'dist-dashboard:main')
 
   const k = dashboard.data?.kpis
   const loading = dashboard.loading

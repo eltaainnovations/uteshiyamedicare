@@ -38,9 +38,10 @@ interface LayoutProps {
   onLogout: () => void
 }
 
-const PROFILE_MENU: { icon: LucideIcon; label: string; path: string }[] = [
+const PROFILE_MENU: { icon: LucideIcon; label: string; path: string; hiddenFor?: LayoutRole[] }[] = [
   { icon: UserCircle, label: 'View Profile', path: 'profile' },
-  { icon: Settings, label: 'Settings', path: 'settings' },
+  // Only the admin portal has a settings page.
+  { icon: Settings, label: 'Settings', path: 'settings', hiddenFor: ['distributor', 'sales_person'] },
 ]
 
 const ROLE_BADGE: Record<LayoutRole, { label: string; color: string; bg: string; bgDark: string; fallbackName: string }> = {
@@ -238,7 +239,7 @@ export default function Layout({ role, navItems, badges, basePath, onLogout }: L
           </button>
           {profileOpen && (
             <div className="absolute right-0 top-full mt-2 w-48 bg-white dark:bg-[#1A1D2E] rounded-[12px] shadow-xl border border-gray-100 dark:border-[#252836] z-50 py-1">
-              {PROFILE_MENU.map(({ icon: Icon, label, path }) => (
+              {PROFILE_MENU.filter((item) => !item.hiddenFor?.includes(role)).map(({ icon: Icon, label, path }) => (
                 <button
                   key={label}
                   onClick={() => {
