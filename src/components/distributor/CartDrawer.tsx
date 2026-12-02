@@ -3,8 +3,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { createSalesOrder, type SalesOrderCreateResult } from '../../api/portalApi'
 import { useCart } from '../../context/CartContext'
-import { clearAsyncDataCache } from '../../hooks/useAsyncData'
-import { refreshDistributorActiveOrdersBadge } from '../../hooks/useNavBadges'
+import { refreshDistributorOrders } from '../../hooks/useNavBadges'
 import { ApiError } from '../../types/auth'
 import { formatInr } from '../../utils/currency'
 import QtyInput from '../common/QtyInput'
@@ -44,8 +43,7 @@ export default function CartDrawer() {
       })
       setPlaced(result)
       clear()
-      clearAsyncDataCache('dist-dashboard:')
-      refreshDistributorActiveOrdersBadge()
+      refreshDistributorOrders()
     } catch (err) {
       setSubmitError(err instanceof ApiError ? err.message : 'Could not place the order.')
     } finally {

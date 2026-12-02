@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { createSalesOrder, fetchDistributorProfile, fetchPortalProducts, type PortalProduct, type PortalWelcome } from '../../api/portalApi'
 import { ProductCard } from '../distributor/DistProductCatalogue'
-import { useAsyncData } from '../../hooks/useAsyncData'
+import { clearAsyncDataCache, useAsyncData } from '../../hooks/useAsyncData'
 import { useCart } from '../../context/CartContext'
 import { ApiError } from '../../types/auth'
 import { formatInr } from '../../utils/currency'
@@ -302,6 +302,7 @@ function ReviewStep({
       })
       setSubmitted(result)
       clear()
+      clearAsyncDataCache('sales-dashboard:')
     } catch (err) {
       setSubmitError(err instanceof ApiError ? err.message : 'Could not create the order.')
     } finally {
