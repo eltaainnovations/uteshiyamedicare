@@ -245,8 +245,15 @@ async def completed_orders_summary(
         _find_linked_invoices_batch(order_names, customer),
     )
 
+    # list_orders_in_range skips item counts by default; one item name per
+    # line item, so the count comes from the names already fetched here.
     items = [
-        {**o, "item_names": names_by_order.get(o["name"], []), "invoice": invoices_by_order.get(o["name"])}
+        {
+            **o,
+            "item_names": names_by_order.get(o["name"], []),
+            "item_count": len(names_by_order.get(o["name"], [])),
+            "invoice": invoices_by_order.get(o["name"]),
+        }
         for o in rows
     ]
     total_value = sum(o["grand_total"] for o in rows)

@@ -38,7 +38,7 @@ async def _build_sales_sheet(ws: Worksheet, from_date: date, to_date: date) -> N
 
 
 async def _build_orders_sheet(ws: Worksheet, from_date: date, to_date: date) -> None:
-    orders = await orders_service.list_orders_in_range(str(from_date), str(to_date))
+    orders = await orders_service.list_orders_in_range(str(from_date), str(to_date), include_item_counts=True)
     rows = [
         [
             o["name"],

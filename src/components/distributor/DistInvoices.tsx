@@ -136,7 +136,7 @@ export default function DistInvoices() {
           <table className="w-full">
             <thead>
               <tr className="bg-gray-50 dark:bg-[#161921] border-b border-gray-100 dark:border-[#252836]">
-                {['Invoice #', 'Order #', 'GST No.', 'Date', 'Amount', 'Status', 'Actions'].map((h) => (
+                {['Invoice', 'Order', 'GST No.', 'Date', 'Amount', 'Status', 'Actions'].map((h) => (
                   <th
                     key={h}
                     className="px-5 py-3 text-left text-xs font-semibold text-gray-500 dark:text-[#5A6075] whitespace-nowrap"

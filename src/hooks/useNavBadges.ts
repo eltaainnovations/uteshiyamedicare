@@ -14,33 +14,55 @@ export function useAdminNavBadges(): NavBadges {
 const DIST_ACTIVE_ORDERS_BADGE_CACHE_KEY = 'nav:dist-active-orders-count'
 // DistributorPortal (and its badge hook) stays mounted across every
 // /distributor/* route change — a plain window event is the simplest way
-// for a page like DistActiveOrders, rendered as its child route, to tell
-// that persistent hook instance "the count may have changed" without
-// threading a callback down through Layout.
-const REFRESH_EVENT = 'dist-active-orders-badge-refresh'
+// for a page rendered as its child route to tell that persistent hook
+// instance, and an already-mounted Dashboard, "the counts may have changed"
+// without threading a callback down through Layout.
+const ORDERS_CHANGED_EVENT = 'dist-orders-changed'
+// Orders can also change outside this tab (a Sales Person's draft, ERPNext
+// itself), so returning to the tab refreshes too, at most once a minute.
+const TAB_RETURN_REFRESH_MS = 60_000
+let lastOrdersRefresh = Date.now()
 
-/** Call after an action that changes this distributor's Active Orders count
- * (currently: placing an order) so the sidebar badge updates immediately
- * instead of waiting for the next full reload. */
-export function refreshDistributorActiveOrdersBadge(): void {
+/** Call after an action that changes this distributor's orders (placing,
+ * approving or rejecting one). Drops the cached Dashboard sections and the
+ * sidebar badge, then tells every mounted consumer to refetch. */
+export function refreshDistributorOrders(): void {
+  lastOrdersRefresh = Date.now()
   clearAsyncDataCache(DIST_ACTIVE_ORDERS_BADGE_CACHE_KEY)
-  window.dispatchEvent(new Event(REFRESH_EVENT))
+  clearAsyncDataCache('dist-dashboard:')
+  window.dispatchEvent(new Event(ORDERS_CHANGED_EVENT))
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && Date.now() - lastOrdersRefresh > TAB_RETURN_REFRESH_MS) {
+      refreshDistributorOrders()
+    }
+  })
+}
+
+/** Bumps on every refreshDistributorOrders() — add it to useAsyncData deps
+ * so an already-mounted section refetches after its cache was dropped. */
+export function useDistributorOrdersVersion(): number {
+  const [version, setVersion] = useState(0)
+
+  useEffect(() => {
+    const onChange = () => setVersion((v) => v + 1)
+    window.addEventListener(ORDERS_CHANGED_EVENT, onChange)
+    return () => window.removeEventListener(ORDERS_CHANGED_EVENT, onChange)
+  }, [])
+
+  return version
 }
 
 export function useDistributorNavBadges(): NavBadges {
-  const [refreshNonce, setRefreshNonce] = useState(0)
-
-  useEffect(() => {
-    const onRefresh = () => setRefreshNonce((n) => n + 1)
-    window.addEventListener(REFRESH_EVENT, onRefresh)
-    return () => window.removeEventListener(REFRESH_EVENT, onRefresh)
-  }, [])
+  const ordersVersion = useDistributorOrdersVersion()
 
   // page_size=1 — only `total` is used, so this is the lightest call that
   // still goes through the real scoped Active Orders endpoint.
   const active = useAsyncData(
     () => fetchActiveOrders({ pageSize: 1 }),
-    [refreshNonce],
+    [ordersVersion],
     DIST_ACTIVE_ORDERS_BADGE_CACHE_KEY,
   )
   return {
