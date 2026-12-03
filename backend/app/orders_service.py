@@ -413,6 +413,19 @@ async def delete_draft_order(name: str, *, expected_customer: str) -> None:
     await erpnext_delete_doc("Sales Order", name, use_user_token=True)
 
 
+async def open_orders_summary(customer: str) -> tuple[int, float]:
+    """(count, total value) of every open Sales Order for one Customer,
+    however old — the same set as the Active Orders page and its badge."""
+    rows = await erpnext_get_list(
+        "Sales Order",
+        filters=[["customer", "=", customer], ["status", "in", list(ACTIVE_SALES_ORDER_STATUSES)]],
+        fields=["count(name) as order_count", "sum(grand_total) as order_value"],
+        use_user_token=True,
+    )
+    row = rows[0] if rows else {}
+    return int(row.get("order_count") or 0), float(row.get("order_value") or 0)
+
+
 async def outstanding_for_customer(customer: str) -> dict[str, Any]:
     """Total unpaid Sales Invoice value + overdue count for one Customer.
 

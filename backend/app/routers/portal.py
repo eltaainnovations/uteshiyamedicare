@@ -120,11 +120,11 @@ async def dashboard(
     from_date, to_date = _trailing_12_months()
 
     try:
-        revenue, fulfillment, top_products, pending_value, outstanding, company = await asyncio.gather(
+        revenue, fulfillment, top_products, open_orders, outstanding, company = await asyncio.gather(
             analytics_service.revenue_trend(from_date, to_date, customer, "monthly"),
             analytics_service.order_fulfillment(from_date, to_date, customer, "monthly"),
             analytics_service.top_products(from_date, to_date, customer),
-            analytics_service.pending_order_value(from_date, to_date, customer),
+            orders_service.open_orders_summary(customer),
             orders_service.outstanding_for_customer(customer),
             distributors_service.get_customer_name(customer),
         )
@@ -133,8 +133,11 @@ async def dashboard(
 
     totals = {row["status"]: row["count"] for row in fulfillment["totals"]}
     graded_total = sum(totals.values())
-    completed = totals.get("Completed", 0)
-    pending = sum(totals.get(s, 0) for s in analytics_service.PENDING_STATUSES)
+    # Closed counts as completed, matching the Completed Orders page. Pending
+    # is every open order however old, matching Active Orders and its badge;
+    # the other KPIs stay on the trailing 12 months.
+    completed = totals.get("Completed", 0) + totals.get("Closed", 0)
+    pending, pending_value = open_orders
 
     kpis = PortalKpis(
         total_orders=sum(p["order_count"] for p in revenue["points"]),
