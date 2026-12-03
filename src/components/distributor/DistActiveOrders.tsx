@@ -31,6 +31,8 @@ const STATUS_CONFIG: Record<string, { icon: LucideIcon; cls: string }> = {
   Closed: { icon: Lock, cls: 'bg-gray-100 dark:bg-[#252836] text-gray-600 dark:text-[#8892A4]' },
   Cancelled: { icon: XCircle, cls: 'bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400' },
 }
+// Fallback until the API's own `statuses` list arrives.
+const ACTIVE_STATUSES = ['To Deliver and Bill', 'To Deliver', 'To Bill']
 const DEFAULT_STATUS = { icon: Clock, cls: 'bg-gray-100 dark:bg-[#252836] text-gray-600 dark:text-[#8892A4]' }
 
 function StatusBadge({ status }: { status: string }) {
@@ -127,18 +129,23 @@ export default function DistActiveOrders() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [statusFilter, setStatusFilter] = useState('')
+  const [statuses, setStatuses] = useState<string[]>(ACTIVE_STATUSES)
   const [page, setPage] = useState(1)
   const [detailName, setDetailName] = useState<string | null>(null)
 
   useEffect(() => {
     setPage(1)
-  }, [search])
+  }, [search, statusFilter])
 
   function load() {
     setLoading(true)
     setError(null)
     return fetchActiveOrders({ pageSize: 100 })
-      .then((r) => setOrders(r.items))
+      .then((r) => {
+        setOrders(r.items)
+        if (r.statuses?.length) setStatuses(r.statuses)
+      })
       .catch((e) => setError(e instanceof ApiError ? e.message : 'Could not load orders.'))
       .finally(() => setLoading(false))
   }
@@ -149,8 +156,16 @@ export default function DistActiveOrders() {
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase()
-    return q ? orders.filter((o) => o.name.toLowerCase().includes(q)) : orders
-  }, [orders, search])
+    return orders.filter(
+      (o) => (!statusFilter || o.status === statusFilter) && (!q || o.name.toLowerCase().includes(q)),
+    )
+  }, [orders, search, statusFilter])
+
+  const statusCounts = useMemo(() => {
+    const counts: Record<string, number> = {}
+    for (const o of orders) counts[o.status] = (counts[o.status] ?? 0) + 1
+    return counts
+  }, [orders])
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE))
   const pageRows = filtered.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE)
@@ -164,8 +179,8 @@ export default function DistActiveOrders() {
         </p>
       </div>
 
-      <div className="bg-white dark:bg-[#1A1D2E] rounded-[12px] p-4 border border-gray-100 dark:border-[#252836] shadow-sm">
-        <div className="relative">
+      <div className="bg-white dark:bg-[#1A1D2E] rounded-[12px] p-4 border border-gray-100 dark:border-[#252836] shadow-sm flex flex-wrap gap-3 items-center">
+        <div className="relative flex-1 min-w-[200px]">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 dark:text-[#5A6075]" />
           <input
             value={search}
@@ -174,13 +189,26 @@ export default function DistActiveOrders() {
             className="w-full pl-8 pr-4 py-2 text-sm border border-gray-200 dark:border-[#252836] dark:bg-[#13161F] dark:text-[#E8EAF0] rounded-[8px] outline-none focus:border-[#147BA6] transition"
           />
         </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          aria-label="Filter by status"
+          className="appearance-none px-3 py-2 text-sm border border-gray-200 dark:border-[#252836] rounded-[8px] outline-none focus:border-[#147BA6] bg-white dark:bg-[#13161F] text-gray-700 dark:text-[#C4C9D8] transition"
+        >
+          <option value="">All statuses ({orders.length})</option>
+          {statuses.map((s) => (
+            <option key={s} value={s}>
+              {s} ({statusCounts[s] ?? 0})
+            </option>
+          ))}
+        </select>
       </div>
 
       {error && <p className="text-sm text-red-600">{error}</p>}
 
       {!error && !loading && filtered.length === 0 && (
         <div className="bg-white dark:bg-[#1A1D2E] rounded-[12px] border border-gray-100 dark:border-[#252836] shadow-sm p-14 text-center text-sm text-gray-400 dark:text-[#5A6075]">
-          {orders.length === 0 ? 'No orders in progress.' : 'No orders match your search.'}
+          {orders.length === 0 ? 'No orders in progress.' : 'No orders match your filters.'}
         </div>
       )}
 
