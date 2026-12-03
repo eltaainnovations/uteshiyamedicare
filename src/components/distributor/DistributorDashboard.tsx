@@ -4,6 +4,7 @@ import {
   CheckCircle,
   Clock,
   FileText,
+  Package,
   Plus,
   ShoppingCart,
   Tag,
@@ -11,9 +12,10 @@ import {
   Truck,
   UserCheck,
   Users,
+  X,
   type LucideIcon,
 } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   Area,
@@ -30,11 +32,12 @@ import {
   YAxis,
 } from 'recharts'
 import { fetchActiveOffers, type ActiveOffer } from '../../api/offersApi'
-import type { OrderListItem } from '../../api/ordersApi'
+import type { OrderDetail, OrderListItem } from '../../api/ordersApi'
 import {
   approvePendingOrder,
   fetchPendingApprovalOrders,
   fetchPortalDashboard,
+  fetchPortalOrderDetail,
   fetchPortalOrders,
   rejectPendingOrder,
   type PortalDashboard,
@@ -174,8 +177,77 @@ function OffersCarousel() {
   )
 }
 
+function PendingApprovalDetailDrawer({ name, onClose }: { name: string; onClose: () => void }) {
+  const [detail, setDetail] = useState<OrderDetail | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    fetchPortalOrderDetail(name)
+      .then((d) => !cancelled && setDetail(d))
+      .catch((e) => !cancelled && setError(e instanceof ApiError ? e.message : 'Could not load order.'))
+    return () => {
+      cancelled = true
+    }
+  }, [name])
+
+  return (
+    <div className="fixed inset-0 bg-black/30 z-40 flex justify-end">
+      <div className="w-full max-w-md bg-white dark:bg-[#1A1D2E] h-full shadow-2xl overflow-y-auto">
+        <div className="flex items-center justify-between px-6 py-5 border-b border-gray-100 dark:border-[#252836] sticky top-0 bg-white dark:bg-[#1A1D2E]">
+          <h3 className="text-base font-semibold font-mono text-gray-900 dark:text-[#E8EAF0]">{name}</h3>
+          <button onClick={onClose}>
+            <X size={18} className="text-gray-400" />
+          </button>
+        </div>
+        <div className="p-6 space-y-4">
+          {error && <p className="text-sm text-red-600">{error}</p>}
+          {!detail && !error && <p className="text-sm text-gray-400 dark:text-[#5A6075]">Loading…</p>}
+          {detail && (
+            <>
+              <div>
+                <p className="text-xs font-semibold text-gray-700 dark:text-[#C4C9D8] mb-2">
+                  Order Items ({detail.items.length})
+                </p>
+                <div className="space-y-2">
+                  {detail.items.map((it) => (
+                    <div
+                      key={it.itemCode}
+                      className="flex items-center gap-2 p-2.5 bg-gray-50 dark:bg-[#161921] rounded-[8px]"
+                    >
+                      <Package size={13} className="text-gray-400 flex-shrink-0" />
+                      <span className="text-xs text-gray-700 dark:text-[#C4C9D8] flex-1 leading-snug">
+                        {it.itemName ?? it.itemCode}
+                      </span>
+                      <span className="text-xs font-semibold text-gray-500 dark:text-[#8892A4] whitespace-nowrap">
+                        ×{it.qty}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                {[
+                  ['Value', formatInr(detail.items.reduce((s, i) => s + i.amount, 0))],
+                  ['Status', detail.status],
+                  ['Order Date', detail.transactionDate ?? '—'],
+                  ['Expected Delivery', detail.deliveryDate ?? '—'],
+                ].map(([l, v]) => (
+                  <div key={l} className="bg-gray-50 dark:bg-[#161921] rounded-[8px] p-3">
+                    <p className="text-[10px] text-gray-400 dark:text-[#5A6075]">{l}</p>
+                    <p className="text-xs font-semibold text-gray-900 dark:text-[#E8EAF0] mt-0.5">{v}</p>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function PendingApprovals() {
-  const navigate = useNavigate()
   const ordersVersion = useDistributorOrdersVersion()
   const pending = useAsyncData<OrderListItem[]>(
     () => fetchPendingApprovalOrders(),
@@ -185,6 +257,7 @@ function PendingApprovals() {
   const [resolved, setResolved] = useState<Record<string, 'approved' | 'rejected'>>({})
   const [busy, setBusy] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
+  const [detailName, setDetailName] = useState<string | null>(null)
 
   async function act(name: string, action: 'approve' | 'reject') {
     setBusy(name)
@@ -233,7 +306,7 @@ function PendingApprovals() {
             <div key={order.name} className="flex items-center justify-between px-5 py-3 gap-3">
               <div>
                 <button
-                  onClick={() => navigate(`/distributor/active-orders`)}
+                  onClick={() => setDetailName(order.name)}
                   className="text-xs font-semibold text-[#147BA6] font-mono hover:underline"
                 >
                   {order.name}
@@ -264,6 +337,8 @@ function PendingApprovals() {
           ))}
         </div>
       )}
+
+      {detailName && <PendingApprovalDetailDrawer name={detailName} onClose={() => setDetailName(null)} />}
     </div>
   )
 }
