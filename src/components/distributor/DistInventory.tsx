@@ -217,7 +217,7 @@ export default function DistInventory() {
           <table className="w-full">
             <thead>
               <tr className="bg-gray-50 dark:bg-[#161921] border-b border-gray-100 dark:border-[#252836]">
-                {['Product', 'SKU', 'Category', 'Stock', 'Reorder Level', 'Reorder Alert', 'Stock Value', 'Last Updated', 'Actions'].map(
+                {['Product', 'SKU', 'Category', 'QTY', 'Reorder Level', 'Reorder Alert', 'Stock Value', 'Last Updated', 'Actions'].map(
                   (h) => (
                     <th
                       key={h}
@@ -250,7 +250,8 @@ export default function DistInventory() {
                   const level = alertLevel(item)
                   const badge = level ? ALERT_BADGE[level] : null
                   const pct = item.lowStockThreshold != null ? stockPct(item.lowStockThreshold, item.quantity) : null
-                  const unit = item.unit ?? ''
+                  // ERPNext's "Nos" (numbers) reads as Qty here.
+                  const unit = item.unit === 'Nos' ? 'Qty' : item.unit ?? ''
                   return (
                     <tr
                       key={item.itemCode}
