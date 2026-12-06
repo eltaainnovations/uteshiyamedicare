@@ -46,7 +46,8 @@ import { useChartTheme } from '../../context/ThemeContext'
 import { useAsyncData } from '../../hooks/useAsyncData'
 import { refreshDistributorOrders, useDistributorOrdersVersion } from '../../hooks/useNavBadges'
 import { ApiError } from '../../types/auth'
-import { formatInr } from '../../utils/currency'
+import { formatInr, formatInrExact } from '../../utils/currency'
+import { OrderTotalsSummary } from '../common/OrderTotals'
 import ChartSkeleton from '../common/ChartSkeleton'
 import ErrorBlock from '../common/ErrorBlock'
 import SectionCard from '../common/SectionCard'
@@ -226,9 +227,11 @@ function PendingApprovalDetailDrawer({ name, onClose }: { name: string; onClose:
                   ))}
                 </div>
               </div>
+              <div className="bg-gray-50 dark:bg-[#161921] rounded-[8px] p-3">
+                <OrderTotalsSummary totals={detail.totals} />
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 {[
-                  ['Value', formatInr(detail.items.reduce((s, i) => s + i.amount, 0))],
                   ['Status', detail.status],
                   ['Order Date', detail.transactionDate ?? '—'],
                   ['Expected Delivery', detail.deliveryDate ?? '—'],
@@ -316,7 +319,7 @@ function PendingApprovals() {
                 </p>
               </div>
               <div className="flex items-center gap-2">
-                <span className="text-xs font-bold text-gray-900 dark:text-[#E8EAF0]">{formatInr(order.grandTotal)}</span>
+                <span className="text-xs font-bold text-gray-900 dark:text-[#E8EAF0]">{formatInrExact(order.payable)}</span>
                 <button
                   onClick={() => act(order.name, 'approve')}
                   disabled={busy === order.name}
@@ -381,7 +384,7 @@ function RecentOrders() {
                 </p>
               </div>
               <div className="text-right">
-                <p className="text-xs font-bold text-gray-900 dark:text-[#E8EAF0]">{formatInr(o.grandTotal)}</p>
+                <p className="text-xs font-bold text-gray-900 dark:text-[#E8EAF0]">{formatInrExact(o.payable)}</p>
                 <span
                   className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${RECENT_STATUS_BADGE[o.status] ?? 'bg-gray-100 text-gray-600'}`}
                 >

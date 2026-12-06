@@ -1,7 +1,12 @@
 from datetime import date
-from typing import Any, Literal
+from decimal import Decimal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, EmailStr, Field, model_validator
+from pydantic import BaseModel, EmailStr, Field, PlainSerializer, model_validator
+
+# Money: Decimal inside the backend, a JSON number on the wire (pydantic
+# would otherwise serialise Decimal as a string). Always 2-place values.
+Money = Annotated[Decimal, PlainSerializer(lambda v: float(v), return_type=float, when_used="json")]
 
 Role = Literal["admin", "manager", "distributor", "sales_person"]
 PortalUserStatus = Literal["draft", "active", "failed", "disabled"]
@@ -204,6 +209,9 @@ class OrderListItem(BaseModel):
     status: str
     item_count: int
     grand_total: float
+    net_total: Money = Decimal("0")
+    total_taxes_and_charges: Money = Decimal("0")
+    payable: Money = Decimal("0")  # rounded_total if non-zero, else grand_total
 
 
 class OrderListResponse(BaseModel):
@@ -231,6 +239,14 @@ class OrderInvoiceOut(BaseModel):
     name: str
     status: str
     grand_total: float
+    payable: Money = Decimal("0")
+
+
+class OrderTaxOut(BaseModel):
+    description: str
+    rate: Money  # the template row's rate; NOT the applied rate when an item tax template overrides it
+    rate_label: str = ""  # applied rate(s) from item_wise_tax_detail, e.g. "5%" — what to display
+    tax_amount: Money
 
 
 class OrderDetailOut(BaseModel):
@@ -243,6 +259,13 @@ class OrderDetailOut(BaseModel):
     items: list[OrderItemOut]
     sales_team: list[OrderSalesPersonOut]
     invoice: OrderInvoiceOut | None
+    net_total: Money
+    total_taxes_and_charges: Money
+    taxes: list[OrderTaxOut]
+    grand_total: Money
+    rounded_total: Money
+    rounding_adjustment: Money = Decimal("0")
+    payable: Money
 
 
 # --- Sales Person: Create Order --------------------------------------------
@@ -262,6 +285,43 @@ class SalesOrderCreateIn(BaseModel):
 class SalesOrderCreateOut(BaseModel):
     name: str
     status: str
+    net_total: Money
+    total_taxes_and_charges: Money
+    taxes: list[OrderTaxOut]
+    grand_total: Money
+    rounded_total: Money
+    rounding_adjustment: Money = Decimal("0")
+    payable: Money
+
+
+# --- Cart quote (estimate) -------------------------------------------------
+
+
+class CartQuoteIn(BaseModel):
+    items: list[SalesOrderItemIn] = Field(min_length=1)
+    # Sales Person only: which of their linked distributors to quote for.
+    # Ignored for a distributor (always their own Customer).
+    customer: str | None = None
+
+
+class CartQuoteTaxOut(BaseModel):
+    description: str
+    account_head: str
+    rate_label: str
+    amount: Money
+
+
+class CartQuoteOut(BaseModel):
+    estimate: Literal[True] = True
+    template: str
+    net_total: Money
+    taxes: list[CartQuoteTaxOut]
+    total_taxes: Money
+    grand_total: Money
+    rounded_total: Money
+    rounding_adjustment: Money
+    payable: Money
+    item_tax_fallbacks: list[str]
 
 
 # --- Sales Person: My Customers --------------------------------------------
@@ -289,6 +349,7 @@ class SalesApprovalOrderOut(BaseModel):
     customer_name: str | None
     item_count: int
     grand_total: float
+    payable: Money = Decimal("0")
     transaction_date: str | None
     status: Literal["Awaiting Approval", "Approved", "Rejected"]
 
@@ -309,6 +370,7 @@ class SalesOrderHistoryItemOut(BaseModel):
     customer_name: str | None
     item_count: int
     grand_total: float
+    payable: Money = Decimal("0")
     transaction_date: str | None
     status: str  # "Awaiting Approval" / "Rejected" / the real ERPNext status text otherwise
 
@@ -781,6 +843,9 @@ class PortalCompletedOrderItem(BaseModel):
     status: str  # "Completed" or "Closed"
     item_count: int
     grand_total: float
+    net_total: Money = Decimal("0")
+    total_taxes_and_charges: Money = Decimal("0")
+    payable: Money = Decimal("0")
     item_names: list[str]  # "Item Name ×2" labels, for the multi-item summary + search
     invoice: OrderInvoiceOut | None  # None if no linked Sales Invoice exists yet
 
@@ -802,6 +867,9 @@ class PortalInvoiceItem(BaseModel):
     gstin: str | None  # the distributor's own GSTIN (billing_address_gstin), not Uteshiya's
     posting_date: str | None
     grand_total: float
+    net_total: Money = Decimal("0")
+    total_taxes_and_charges: Money = Decimal("0")
+    payable: Money = Decimal("0")
     outstanding_amount: float
     status: str  # real ERPNext status text — Draft / Overdue / Cancelled / Return / etc.
 

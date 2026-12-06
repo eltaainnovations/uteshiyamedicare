@@ -4,8 +4,10 @@ import { useNavigate } from 'react-router-dom'
 import { createSalesOrder, type SalesOrderCreateResult } from '../../api/portalApi'
 import { useCart } from '../../context/CartContext'
 import { refreshDistributorOrders } from '../../hooks/useNavBadges'
+import { useCartQuote } from '../../hooks/useCartQuote'
 import { ApiError } from '../../types/auth'
-import { formatInr } from '../../utils/currency'
+import { formatInrExact } from '../../utils/currency'
+import { CartTotalsSummary, OrderTotalsSummary } from '../common/OrderTotals'
 import QtyInput from '../common/QtyInput'
 
 // Local date, not toISOString() — that's still yesterday before 05:30 IST.
@@ -19,6 +21,9 @@ export default function CartDrawer() {
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [placed, setPlaced] = useState<SalesOrderCreateResult | null>(null)
+  const { quote, loading: quoteLoading, error: quoteError } = useCartQuote(items, {
+    enabled: isOpen && !placed && items.length > 0,
+  })
 
   if (!isOpen) return null
 
@@ -76,6 +81,15 @@ export default function CartDrawer() {
               {placed.status === 'Draft' ? 'Order saved, not confirmed yet' : 'Order placed'}
             </h3>
             <p className="text-sm font-mono font-semibold text-gray-900 dark:text-[#E8EAF0]">{placed.name}</p>
+            <div className="w-full max-w-[260px] text-left">
+              {placed.totals ? (
+                <OrderTotalsSummary totals={placed.totals} />
+              ) : (
+                <p className="text-xs text-gray-500 dark:text-[#8892A4]">
+                Totals aren't available right now. The order was created; open it from your orders list to see its GST and total.
+              </p>
+              )}
+            </div>
             {placed.status === 'Draft' && (
               <p className="text-xs text-gray-500 dark:text-[#8892A4]">
                 We couldn't confirm this order automatically. Approve it from Pending Approvals on your dashboard.
@@ -130,7 +144,7 @@ export default function CartDrawer() {
                         </button>
                       </div>
                       <span className="text-xs font-bold text-gray-900 dark:text-[#E8EAF0]">
-                        {formatInr(line.price * line.qty)}
+                        {formatInrExact(line.price * line.qty)}
                       </span>
                     </div>
                   </div>
@@ -146,10 +160,12 @@ export default function CartDrawer() {
             </div>
 
             <div className="border-t border-gray-100 dark:border-[#252836] p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-gray-600 dark:text-[#8892A4]">Subtotal</span>
-                <span className="text-base font-bold text-gray-900 dark:text-[#E8EAF0]">{formatInr(subtotal)}</span>
-              </div>
+              <CartTotalsSummary
+                placeholderSubtotal={subtotal}
+                quote={quote}
+                loading={quoteLoading}
+                error={quoteError}
+              />
               {submitError && <p className="text-xs text-red-600">{submitError}</p>}
               <button
                 disabled={submitting}

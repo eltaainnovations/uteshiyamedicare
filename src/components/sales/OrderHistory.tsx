@@ -4,7 +4,8 @@ import { useNavigate } from 'react-router-dom'
 import { fetchPortalOrderDetail, fetchSalesOrderHistory, type SalesOrderHistoryItem } from '../../api/portalApi'
 import type { OrderDetail } from '../../api/ordersApi'
 import { ApiError } from '../../types/auth'
-import { formatInr } from '../../utils/currency'
+import { formatInrExact } from '../../utils/currency'
+import { OrderTotalsSummary } from '../common/OrderTotals'
 import PageSizeSelect from '../common/PageSizeSelect'
 import Pagination from '../common/Pagination'
 
@@ -77,9 +78,11 @@ function DetailDrawer({ name, onClose }: { name: string; onClose: () => void }) 
                   ))}
                 </div>
               </div>
+              <div className="bg-gray-50 dark:bg-[#161921] rounded-[8px] p-3">
+                <OrderTotalsSummary totals={detail.totals} />
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 {[
-                  ['Value', formatInr(detail.items.reduce((s, i) => s + i.amount, 0))],
                   ['Status', detail.status],
                   ['Order Date', detail.transactionDate ?? '—'],
                   ['Expected Delivery', detail.deliveryDate ?? '—'],
@@ -315,7 +318,7 @@ export default function OrderHistory() {
                       {o.itemCount} item{o.itemCount === 1 ? '' : 's'}
                     </td>
                     <td className="px-4 py-3 font-semibold text-gray-900 dark:text-[#E8EAF0] whitespace-nowrap">
-                      {formatInr(o.grandTotal)}
+                      {formatInrExact(o.payable)}
                     </td>
                     <td className="px-4 py-3 text-gray-500 dark:text-[#8892A4] whitespace-nowrap">{formatDate(o.transactionDate)}</td>
                     <td className="px-4 py-3">

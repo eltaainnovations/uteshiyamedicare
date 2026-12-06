@@ -17,6 +17,7 @@ from typing import Any
 
 from . import settings_service
 from .config import settings
+from .money import format_inr, q2, to_decimal
 
 logger = logging.getLogger("email")
 
@@ -236,12 +237,71 @@ Support: info@uteshiyamedicare.com
 # Order Approval Email Templates (Orders Channel)
 # ==============================================================================
 
+# Order emails show ERPNext's own totals for the created Sales Order
+# (tax_service.doc_totals): Subtotal, one line per tax row, Total = payable.
+
+
+def _line_amount(item: dict[str, Any]) -> Any:
+    if item.get("amount") is not None:
+        return item["amount"]
+    return q2(to_decimal(item.get("qty")) * to_decimal(item.get("rate")))
+
+
+def _qty_text(qty: Any) -> str:
+    return format(to_decimal(qty).normalize(), "f")
+
+
+def _tax_label(tax: dict[str, Any]) -> str:
+    # rate_label is the rate ERPNext actually applied (item tax template),
+    # not the template row's rate, which can read 18% on a 5% item.
+    desc = html.escape(str(tax.get("description") or "Tax"))
+    label = tax.get("rate_label") or ""
+    return f"{desc} @ {html.escape(label)}" if label else desc
+
+
+def _totals_rows_html(totals: dict[str, Any]) -> str:
+    cell_l = "padding: 8px 12px; font-size: 13px; color: #475569; text-align: right;"
+    rows = f"""
+                  <tr style="background-color: #f8fafc;">
+                    <td colspan="3" style="{cell_l}">Subtotal:</td>
+                    <td style="{cell_l}">{format_inr(totals["net_total"])}</td>
+                  </tr>"""
+    for tax in totals.get("taxes") or []:
+        rows += f"""
+                  <tr style="background-color: #f8fafc;">
+                    <td colspan="3" style="{cell_l}">{_tax_label(tax)}:</td>
+                    <td style="{cell_l}">{format_inr(tax["tax_amount"])}</td>
+                  </tr>"""
+    if not totals.get("taxes"):
+        rows += f"""
+                  <tr style="background-color: #f8fafc;">
+                    <td colspan="3" style="{cell_l}">GST:</td>
+                    <td style="{cell_l}">—</td>
+                  </tr>"""
+    rows += f"""
+                  <tr style="background-color: #f0f7fb; border-top: 2px solid #147BA6;">
+                    <td colspan="3" style="padding: 12px; font-size: 14px; font-weight: 700; color: #147BA6; text-align: right;">Total (incl. GST):</td>
+                    <td style="padding: 12px; font-size: 16px; font-weight: 800; color: #147BA6; text-align: right;">{format_inr(totals["payable"])}</td>
+                  </tr>"""
+    return rows
+
+
+def _totals_text(totals: dict[str, Any]) -> str:
+    lines = [f"Subtotal: {format_inr(totals['net_total'])}"]
+    for tax in totals.get("taxes") or []:
+        lines.append(f"{html.unescape(_tax_label(tax))}: {format_inr(tax['tax_amount'])}")
+    if not totals.get("taxes"):
+        lines.append("GST: —")
+    lines.append(f"Total (incl. GST): {format_inr(totals['payable'])}")
+    return "\n".join(lines)
+
+
 def generate_order_approval_email_html(
     order_name: str,
     distributor_name: str,
     sales_person_name: str,
     items: list[dict[str, Any]],
-    grand_total: float,
+    totals: dict[str, Any],
     delivery_date: str,
     approval_url: str,
     logo_url: str | None = None,
@@ -255,15 +315,12 @@ def generate_order_approval_email_html(
     for idx, item in enumerate(items):
         bg = "#ffffff" if idx % 2 == 0 else "#f8fafc"
         code = item.get("item_code") or ""
-        qty = item.get("qty") or 0
-        rate = float(item.get("rate") or 0.0)
-        total_line = qty * rate
         rows_html += f"""
         <tr style="background-color: {bg}; border-bottom: 1px solid #eef2f6;">
           <td style="padding: 10px 12px; font-size: 13px; font-weight: 600; color: #1e293b;">{code}</td>
-          <td style="padding: 10px 12px; font-size: 13px; text-align: center; color: #475569;">{qty}</td>
-          <td style="padding: 10px 12px; font-size: 13px; text-align: right; color: #475569;">₹{rate:,.2f}</td>
-          <td style="padding: 10px 12px; font-size: 13px; text-align: right; font-weight: 600; color: #0f172a;">₹{total_line:,.2f}</td>
+          <td style="padding: 10px 12px; font-size: 13px; text-align: center; color: #475569;">{_qty_text(item.get("qty"))}</td>
+          <td style="padding: 10px 12px; font-size: 13px; text-align: right; color: #475569;">{format_inr(item.get("rate"))}</td>
+          <td style="padding: 10px 12px; font-size: 13px; text-align: right; font-weight: 600; color: #0f172a;">{format_inr(_line_amount(item))}</td>
         </tr>
         """
 
@@ -337,11 +394,7 @@ def generate_order_approval_email_html(
                 <tbody>
                   {rows_html}
                 </tbody>
-                <tfoot>
-                  <tr style="background-color: #f0f7fb; border-top: 2px solid #147BA6;">
-                    <td colspan="3" style="padding: 12px; font-size: 14px; font-weight: 700; color: #147BA6; text-align: right;">Grand Total:</td>
-                    <td style="padding: 12px; font-size: 16px; font-weight: 800; color: #147BA6; text-align: right;">₹{grand_total:,.2f}</td>
-                  </tr>
+                <tfoot>{_totals_rows_html(totals)}
                 </tfoot>
               </table>
 
@@ -387,12 +440,12 @@ def generate_order_approval_email_text(
     distributor_name: str,
     sales_person_name: str,
     items: list[dict[str, Any]],
-    grand_total: float,
+    totals: dict[str, Any],
     delivery_date: str,
     approval_url: str,
 ) -> str:
     item_lines = "\n".join(
-        f"- {item.get('item_code')}: Qty {item.get('qty')} @ ₹{float(item.get('rate') or 0):,.2f}"
+        f"- {item.get('item_code')}: Qty {_qty_text(item.get('qty'))} @ {format_inr(item.get('rate'))} = {format_inr(_line_amount(item))}"
         for item in items
     )
     return f"""============================================================
@@ -411,7 +464,7 @@ Placed By: {sales_person_name}
 Items:
 {item_lines}
 
-Grand Total: ₹{grand_total:,.2f}
+{_totals_text(totals)}
 
 To review and approve/reject this order, visit:
 {approval_url}
@@ -549,7 +602,7 @@ def generate_order_confirmation_email_html(
     order_name: str,
     distributor_name: str,
     items: list[dict[str, Any]],
-    total: float,
+    totals: dict[str, Any],
     order_date: str,
     order_url: str,
     logo_url: str | None = None,
@@ -566,14 +619,12 @@ def generate_order_confirmation_email_html(
     for idx, item in enumerate(items):
         bg = "#ffffff" if idx % 2 == 0 else "#f8fafc"
         code = html.escape(str(item.get("item_code") or ""))
-        qty = float(item.get("qty") or 0)
-        rate = float(item.get("rate") or 0.0)
         rows_html += f"""
         <tr style="background-color: {bg}; border-bottom: 1px solid #eef2f6;">
           <td style="padding: 10px 12px; font-size: 13px; font-weight: 600; color: #1e293b;">{code}</td>
-          <td style="padding: 10px 12px; font-size: 13px; text-align: center; color: #475569;">{qty:g}</td>
-          <td style="padding: 10px 12px; font-size: 13px; text-align: right; color: #475569;">₹{rate:,.2f}</td>
-          <td style="padding: 10px 12px; font-size: 13px; text-align: right; font-weight: 600; color: #0f172a;">₹{qty * rate:,.2f}</td>
+          <td style="padding: 10px 12px; font-size: 13px; text-align: center; color: #475569;">{_qty_text(item.get("qty"))}</td>
+          <td style="padding: 10px 12px; font-size: 13px; text-align: right; color: #475569;">{format_inr(item.get("rate"))}</td>
+          <td style="padding: 10px 12px; font-size: 13px; text-align: right; font-weight: 600; color: #0f172a;">{format_inr(_line_amount(item))}</td>
         </tr>
         """
 
@@ -646,11 +697,7 @@ def generate_order_confirmation_email_html(
                 <tbody>
                   {rows_html}
                 </tbody>
-                <tfoot>
-                  <tr style="background-color: #f0f7fb; border-top: 2px solid #147BA6;">
-                    <td colspan="3" style="padding: 12px; font-size: 14px; font-weight: 700; color: #147BA6; text-align: right;">Total (before taxes):</td>
-                    <td style="padding: 12px; font-size: 16px; font-weight: 800; color: #147BA6; text-align: right;">₹{total:,.2f}</td>
-                  </tr>
+                <tfoot>{_totals_rows_html(totals)}
                 </tfoot>
               </table>
 
@@ -695,12 +742,12 @@ def generate_order_confirmation_email_text(
     order_name: str,
     distributor_name: str,
     items: list[dict[str, Any]],
-    total: float,
+    totals: dict[str, Any],
     order_date: str,
     order_url: str,
 ) -> str:
     item_lines = "\n".join(
-        f"- {item.get('item_code')}: Qty {float(item.get('qty') or 0):g} @ ₹{float(item.get('rate') or 0):,.2f}"
+        f"- {item.get('item_code')}: Qty {_qty_text(item.get('qty'))} @ {format_inr(item.get('rate'))} = {format_inr(_line_amount(item))}"
         for item in items
     )
     return f"""============================================================
@@ -717,7 +764,7 @@ Order Date: {order_date}
 Items:
 {item_lines}
 
-Total (before taxes): ₹{total:,.2f}
+{_totals_text(totals)}
 
 To follow this order, visit:
 {order_url}
@@ -1020,7 +1067,7 @@ def send_order_approval_request_email(
     distributor_name: str,
     sales_person_name: str,
     items: list[dict[str, Any]],
-    grand_total: float,
+    totals: dict[str, Any],
     delivery_date: str,
     approval_url: str | None = None,
 ) -> tuple[bool, str | None]:
@@ -1034,7 +1081,7 @@ def send_order_approval_request_email(
         distributor_name=distributor_name,
         sales_person_name=sales_person_name,
         items=items,
-        grand_total=grand_total,
+        totals=totals,
         delivery_date=delivery_date,
         approval_url=approval_url,
     )
@@ -1044,7 +1091,7 @@ def send_order_approval_request_email(
         distributor_name=distributor_name,
         sales_person_name=sales_person_name,
         items=items,
-        grand_total=grand_total,
+        totals=totals,
         delivery_date=delivery_date,
         approval_url=approval_url,
         logo_url=logo_url,
@@ -1092,18 +1139,19 @@ def send_order_confirmation_email(
     order_name: str,
     distributor_name: str,
     items: list[dict[str, Any]],
+    totals: dict[str, Any],
     order_date: str,
 ) -> tuple[bool, str | None]:
-    """Sends Order Confirmation to the Distributor via placeorder@ channel."""
+    """Sends Order Confirmation to the Distributor via placeorder@ channel.
+    `totals` is tax_service.doc_totals() of the created Sales Order."""
     order_url = f"{settings.frontend_base_url}/distributor/active-orders"
-    total = sum(float(item.get("qty") or 0) * float(item.get("rate") or 0) for item in items)
 
     subject = f"[Uteshiya Medicare] Order Confirmed #{order_name}"
     text_body = generate_order_confirmation_email_text(
         order_name=order_name,
         distributor_name=distributor_name,
         items=items,
-        total=total,
+        totals=totals,
         order_date=order_date,
         order_url=order_url,
     )
@@ -1112,7 +1160,7 @@ def send_order_confirmation_email(
         order_name=order_name,
         distributor_name=distributor_name,
         items=items,
-        total=total,
+        totals=totals,
         order_date=order_date,
         order_url=order_url,
         logo_url=logo_url,

@@ -1,7 +1,16 @@
 import { getStoredToken } from '../context/AuthContext'
 import { ApiError } from '../types/auth'
 import type { DistributorDetail } from './distributorsApi'
-import type { OrderDetail, OrderInvoice, OrderListItem, OrderListPage } from './ordersApi'
+import { mapOrderInvoice, mapOrderTotals } from './ordersApi'
+import type {
+  OrderDetail,
+  OrderInvoice,
+  OrderInvoiceBody,
+  OrderListItem,
+  OrderListPage,
+  OrderTotals,
+  OrderTotalsBody,
+} from './ordersApi'
 
 const API_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000'
 
@@ -76,6 +85,9 @@ interface OrderListItemBody {
   status: string
   item_count: number
   grand_total: number
+  payable: number
+  net_total: number
+  total_taxes_and_charges: number
 }
 
 interface OrderListResponseBody {
@@ -126,6 +138,9 @@ function mapOrderRow(o: OrderListItemBody): OrderListItem {
     status: o.status,
     itemCount: o.item_count,
     grandTotal: o.grand_total,
+    payable: o.payable,
+    netTotal: o.net_total,
+    totalTaxes: o.total_taxes_and_charges,
   }
 }
 
@@ -224,6 +239,11 @@ export const rejectPendingOrder = (name: string) => orderAction(name, 'reject')
 export interface SalesOrderCreateResult {
   name: string
   status: string
+  /** ERPNext's totals for the created order (not an estimate). null when the
+   * response didn't carry usable totals — the order IS created either way, so
+   * this must never turn a successful create into an error (that invites a
+   * second click and a duplicate order). */
+  totals: OrderTotals | null
 }
 
 export async function createSalesOrder(params: {
@@ -231,7 +251,7 @@ export async function createSalesOrder(params: {
   deliveryDate?: string
   items: { itemCode: string; qty: number }[]
 }): Promise<SalesOrderCreateResult> {
-  const body = await request<{ name: string; status: string }>('/portal/sales-orders', {
+  const body = await request<{ name: string; status: string } & OrderTotalsBody>('/portal/sales-orders', {
     method: 'POST',
     body: JSON.stringify({
       transaction_date: params.transactionDate,
@@ -239,7 +259,77 @@ export async function createSalesOrder(params: {
       items: params.items.map((i) => ({ item_code: i.itemCode, qty: i.qty })),
     }),
   })
-  return { name: body.name, status: body.status }
+  return { name: body.name, status: body.status, totals: safeOrderTotals(body) }
+}
+
+function safeOrderTotals(body: Partial<OrderTotalsBody>): OrderTotals | null {
+  const numeric = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+  if (
+    !Array.isArray(body.taxes) ||
+    !numeric(body.net_total) ||
+    !numeric(body.total_taxes_and_charges) ||
+    !numeric(body.grand_total) ||
+    !numeric(body.payable)
+  ) {
+    return null
+  }
+  try {
+    return mapOrderTotals({ rounded_total: 0, rounding_adjustment: 0, ...body } as OrderTotalsBody)
+  } catch {
+    return null
+  }
+}
+
+// --- Cart quote (ESTIMATE only; ERPNext computes the real totals on create) ---
+
+export interface CartQuoteTax {
+  description: string
+  rateLabel: string
+  amount: number
+}
+
+export interface CartQuote {
+  estimate: true
+  netTotal: number
+  taxes: CartQuoteTax[]
+  totalTaxes: number
+  grandTotal: number
+  roundedTotal: number
+  roundingAdjustment: number
+  payable: number
+}
+
+export async function fetchCartQuote(
+  items: { itemCode: string; qty: number }[],
+  options: { customer?: string; signal?: AbortSignal } = {},
+): Promise<CartQuote> {
+  const b = await request<{
+    estimate: true
+    net_total: number
+    taxes: { description: string; account_head: string; rate_label: string; amount: number }[]
+    total_taxes: number
+    grand_total: number
+    rounded_total: number
+    rounding_adjustment: number
+    payable: number
+  }>('/portal/cart/quote', {
+    method: 'POST',
+    signal: options.signal,
+    body: JSON.stringify({
+      items: items.map((i) => ({ item_code: i.itemCode, qty: i.qty })),
+      ...(options.customer ? { customer: options.customer } : {}),
+    }),
+  })
+  return {
+    estimate: true,
+    netTotal: b.net_total,
+    taxes: b.taxes.map((t) => ({ description: t.description, rateLabel: t.rate_label, amount: t.amount })),
+    totalTaxes: b.total_taxes,
+    grandTotal: b.grand_total,
+    roundedTotal: b.rounded_total,
+    roundingAdjustment: b.rounding_adjustment,
+    payable: b.payable,
+  }
 }
 
 // --- Sales Person: My Customers --------------------------------------------
@@ -348,6 +438,7 @@ export interface SalesApprovalOrder {
   customerName: string | null
   itemCount: number
   grandTotal: number
+  payable: number
   transactionDate: string | null
   status: SalesApprovalStatus
 }
@@ -365,6 +456,7 @@ interface SalesApprovalOrderBody {
   customer_name: string | null
   item_count: number
   grand_total: number
+  payable: number
   transaction_date: string | null
   status: SalesApprovalStatus
 }
@@ -380,6 +472,7 @@ export async function fetchSalesApprovals(): Promise<SalesApprovals> {
       customerName: o.customer_name,
       itemCount: o.item_count,
       grandTotal: o.grand_total,
+      payable: o.payable,
       transactionDate: o.transaction_date,
       status: o.status,
     })),
@@ -397,6 +490,7 @@ export interface SalesOrderHistoryItem {
   customerName: string | null
   itemCount: number
   grandTotal: number
+  payable: number
   transactionDate: string | null
   status: string
 }
@@ -428,6 +522,7 @@ interface SalesOrderHistoryBody {
     customer_name: string | null
     item_count: number
     grand_total: number
+    payable: number
     transaction_date: string | null
     status: string
   }[]
@@ -466,6 +561,7 @@ export async function fetchSalesOrderHistory(
       customerName: o.customer_name,
       itemCount: o.item_count,
       grandTotal: o.grand_total,
+      payable: o.payable,
       transactionDate: o.transaction_date,
       status: o.status,
     })),
@@ -845,6 +941,9 @@ interface OrderListItemBodyFull {
   status: string
   item_count: number
   grand_total: number
+  payable: number
+  net_total: number
+  total_taxes_and_charges: number
 }
 
 function mapOrderListItem(o: OrderListItemBodyFull): OrderListItem {
@@ -857,6 +956,9 @@ function mapOrderListItem(o: OrderListItemBodyFull): OrderListItem {
     status: o.status,
     itemCount: o.item_count,
     grandTotal: o.grand_total,
+    payable: o.payable,
+    netTotal: o.net_total,
+    totalTaxes: o.total_taxes_and_charges,
   }
 }
 
@@ -891,6 +993,7 @@ export interface CompletedOrder {
   status: string
   itemCount: number
   grandTotal: number
+  payable: number
   itemNames: string[]
   invoice: OrderInvoice | null
 }
@@ -915,8 +1018,9 @@ export async function fetchCompletedOrders(range: {
       status: string
       item_count: number
       grand_total: number
+      payable: number
       item_names: string[]
-      invoice: { name: string; status: string; grand_total: number } | null
+      invoice: OrderInvoiceBody | null
     }[]
     stats: { total_completed: number; total_value: number; avg_order_value: number }
   }>(`/portal/orders/completed?${q.toString()}`)
@@ -929,8 +1033,9 @@ export async function fetchCompletedOrders(range: {
       status: o.status,
       itemCount: o.item_count,
       grandTotal: o.grand_total,
+      payable: o.payable,
       itemNames: o.item_names,
-      invoice: o.invoice ? { name: o.invoice.name, status: o.invoice.status, grandTotal: o.invoice.grand_total } : null,
+      invoice: mapOrderInvoice(o.invoice),
     })),
     stats: {
       totalCompleted: body.stats.total_completed,
@@ -985,6 +1090,9 @@ export interface PortalInvoice {
   gstin: string | null
   postingDate: string | null
   grandTotal: number
+  netTotal: number
+  totalTaxes: number
+  payable: number
   outstandingAmount: number
   status: string
 }
@@ -1003,6 +1111,9 @@ export async function fetchPortalInvoices(): Promise<{ items: PortalInvoice[]; s
       gstin: string | null
       posting_date: string | null
       grand_total: number
+      net_total: number
+      total_taxes_and_charges: number
+      payable: number
       outstanding_amount: number
       status: string
     }[]
@@ -1015,6 +1126,9 @@ export async function fetchPortalInvoices(): Promise<{ items: PortalInvoice[]; s
       gstin: i.gstin,
       postingDate: i.posting_date,
       grandTotal: i.grand_total,
+      netTotal: i.net_total,
+      totalTaxes: i.total_taxes_and_charges,
+      payable: i.payable,
       outstandingAmount: i.outstanding_amount,
       status: i.status,
     })),
@@ -1027,7 +1141,7 @@ export async function fetchPortalInvoices(): Promise<{ items: PortalInvoice[]; s
 }
 
 export async function fetchPortalOrderDetail(name: string): Promise<OrderDetail> {
-  const b = await request<{
+  const b = await request<OrderTotalsBody & {
     name: string
     customer: string
     customer_name: string | null
@@ -1036,7 +1150,7 @@ export async function fetchPortalOrderDetail(name: string): Promise<OrderDetail>
     status: string
     items: { item_code: string; item_name: string | null; qty: number; rate: number; amount: number }[]
     sales_team: { sales_person: string; allocated_percentage: number }[]
-    invoice: { name: string; status: string; grand_total: number } | null
+    invoice: OrderInvoiceBody | null
   }>(`/portal/orders/${encodeURIComponent(name)}`)
   return {
     name: b.name,
@@ -1056,9 +1170,8 @@ export async function fetchPortalOrderDetail(name: string): Promise<OrderDetail>
       salesPerson: s.sales_person,
       allocatedPercentage: s.allocated_percentage,
     })),
-    invoice: b.invoice
-      ? { name: b.invoice.name, status: b.invoice.status, grandTotal: b.invoice.grand_total }
-      : null,
+    invoice: mapOrderInvoice(b.invoice),
+    totals: mapOrderTotals(b),
   }
 }
 

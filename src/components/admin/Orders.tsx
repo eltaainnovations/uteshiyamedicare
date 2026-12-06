@@ -2,6 +2,8 @@ import { ChevronRight, Package, Search, User } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { fetchOrderDetail, fetchOrders, type OrderDetail, type OrderListItem } from '../../api/ordersApi'
 import { ApiError } from '../../types/auth'
+import { formatInrExact } from '../../utils/currency'
+import { OrderTotalsSummary } from '../common/OrderTotals'
 import DistributorTypeahead from '../common/DistributorTypeahead'
 import PageSizeSelect from '../common/PageSizeSelect'
 import Pagination from '../common/Pagination'
@@ -16,10 +18,6 @@ const STATUS_BADGE_CLS: Record<string, string> = {
   Cancelled: 'text-red-600 bg-red-50',
 }
 const DEFAULT_STATUS_CLS = 'text-gray-600 bg-gray-100 dark:bg-[#252836] dark:text-[#8892A4]'
-
-function formatInr(amount: number): string {
-  return `₹${amount.toLocaleString('en-IN')}`
-}
 
 export default function Orders() {
   const [searchInput, setSearchInput] = useState('')
@@ -154,7 +152,7 @@ export default function Orders() {
                 {[
                   ['Order Date', detail.transactionDate ?? '—'],
                   ['Delivery Date', detail.deliveryDate ?? '—'],
-                  ['Grand Total', formatInr(detail.items.reduce((s, i) => s + i.amount, 0))],
+                  ['Total', formatInrExact(detail.totals.payable)],
                 ].map(([k, v]) => (
                   <div key={k} className="bg-gray-50 dark:bg-[#161921] rounded-[8px] p-3">
                     <p className="text-[10px] font-medium text-gray-400 dark:text-[#5A6075] uppercase tracking-wide">
@@ -195,12 +193,17 @@ export default function Orders() {
                           {item.itemName ?? '—'}
                         </td>
                         <td className="px-5 py-3 text-xs text-gray-600 dark:text-[#8892A4]">{item.qty}</td>
-                        <td className="px-5 py-3 text-xs text-gray-600 dark:text-[#8892A4]">{formatInr(item.rate)}</td>
-                        <td className="px-5 py-3 text-sm font-semibold text-[#1F8A70]">{formatInr(item.amount)}</td>
+                        <td className="px-5 py-3 text-xs text-gray-600 dark:text-[#8892A4]">{formatInrExact(item.rate)}</td>
+                        <td className="px-5 py-3 text-sm font-semibold text-[#1F8A70]">{formatInrExact(item.amount)}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+              </div>
+              <div className="px-6 py-4 border-t border-gray-100 dark:border-[#252836] flex justify-end">
+                <div className="w-full max-w-xs">
+                  <OrderTotalsSummary totals={detail.totals} />
+                </div>
               </div>
             </div>
 
@@ -236,7 +239,7 @@ export default function Orders() {
                         {detail.invoice.status}
                       </span>
                       <span className="text-sm font-semibold text-[#1F8A70]">
-                        {formatInr(detail.invoice.grandTotal)}
+                        {formatInrExact(detail.invoice.payable)}
                       </span>
                     </div>
                   </div>
@@ -354,7 +357,7 @@ export default function Orders() {
                     </td>
                     <td className="px-5 py-3.5 text-xs text-gray-600 dark:text-[#8892A4]">{o.itemCount}</td>
                     <td className="px-5 py-3.5 text-xs font-semibold text-gray-900 dark:text-[#E8EAF0]">
-                      {formatInr(o.grandTotal)}
+                      {formatInrExact(o.payable)}
                     </td>
                     <td className="px-5 py-3.5">
                       <span

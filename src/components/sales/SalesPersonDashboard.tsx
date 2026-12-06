@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { fetchSalesDashboard, type SalesDashboard } from '../../api/portalApi'
 import { useAuth } from '../../context/AuthContext'
 import { useAsyncData } from '../../hooks/useAsyncData'
-import { formatInr } from '../../utils/currency'
+import { formatInrExact } from '../../utils/currency'
 import ChartSkeleton from '../common/ChartSkeleton'
 import ErrorBlock from '../common/ErrorBlock'
 import SectionCard from '../common/SectionCard'
@@ -157,7 +157,7 @@ export default function SalesPersonDashboard() {
                       {order.customerName ?? order.customer}
                     </td>
                     <td className="px-5 py-3 text-gray-900 dark:text-[#E8EAF0] font-semibold">
-                      {formatInr(order.grandTotal)}
+                      {formatInrExact(order.payable)}
                     </td>
                     <td className="px-5 py-3">
                       <span
