@@ -2,7 +2,7 @@ import { Download, FileText, Search } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { downloadInvoicePdf, fetchPortalInvoices, type PortalInvoice, type PortalInvoiceStats } from '../../api/portalApi'
 import { ApiError } from '../../types/auth'
-import { formatInr } from '../../utils/currency'
+import { formatInr, formatInrExact } from '../../utils/currency'
 import Pagination from '../common/Pagination'
 
 const PAGE_SIZE = 20
@@ -184,7 +184,7 @@ export default function DistInvoices() {
                       {formatDate(inv.postingDate)}
                     </td>
                     <td className="px-5 py-3.5 text-xs font-bold text-gray-900 dark:text-[#E8EAF0] whitespace-nowrap">
-                      {formatInr(inv.grandTotal)}
+                      {formatInrExact(inv.payable)}
                     </td>
                     <td className="px-5 py-3.5">
                       <span

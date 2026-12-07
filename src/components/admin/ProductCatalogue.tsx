@@ -8,16 +8,13 @@ import {
   type ProductVariant,
 } from '../../api/productsApi'
 import { ApiError } from '../../types/auth'
+import { formatInrExact } from '../../utils/currency'
 import Pagination from '../common/Pagination'
 import PageSizeSelect from '../common/PageSizeSelect'
 
 type ViewMode = 'grid' | 'list'
 type DetailTab = 'Description' | 'Specifications' | 'Variants Table'
 const ALL_DETAIL_TABS: DetailTab[] = ['Description', 'Specifications', 'Variants Table']
-
-function formatFullInr(amount: number): string {
-  return `₹${amount.toLocaleString('en-IN')}`
-}
 
 function stockLabel(stock: number): { label: string; badgeCls: string; textCls: string } {
   if (stock === 0) return { label: 'Out of Stock', badgeCls: 'bg-red-100 text-red-700', textCls: 'text-red-600' }
@@ -199,7 +196,7 @@ export default function ProductCatalogue() {
 
                 <div className="flex items-baseline gap-3 flex-wrap">
                   {selectedVariant.price != null ? (
-                    <span className="text-2xl font-bold text-[#1F8A70]">{formatFullInr(selectedVariant.price)}</span>
+                    <span className="text-2xl font-bold text-[#1F8A70]">{formatInrExact(selectedVariant.price)}</span>
                   ) : (
                     <span className="text-sm text-gray-400 dark:text-[#5A6075]">Price not set</span>
                   )}
@@ -321,7 +318,7 @@ export default function ProductCatalogue() {
                                 <span className={`text-xs font-bold ${s.textCls}`}>{v.stock}</span>
                               </td>
                               <td className="py-3 pr-5 text-sm font-semibold text-[#1F8A70]">
-                                {v.price != null ? formatFullInr(v.price) : '—'}
+                                {v.price != null ? formatInrExact(v.price) : '—'}
                               </td>
                               <td className="py-3">
                                 <span className={`text-[10px] font-semibold px-2 py-0.5 rounded-full ${s.badgeCls}`}>
@@ -461,7 +458,7 @@ export default function ProductCatalogue() {
                         </span>
                       </td>
                       <td className="px-4 py-3 text-xs font-semibold text-[#1F8A70]">
-                        {p.fromPrice != null ? formatFullInr(p.fromPrice) : '—'}
+                        {p.fromPrice != null ? formatInrExact(p.fromPrice) : '—'}
                       </td>
                       <td className="px-4 py-3">
                         <span
@@ -510,7 +507,7 @@ export default function ProductCatalogue() {
                   <div>
                     <p className="text-[10px] text-gray-400 dark:text-[#5A6075]">Price</p>
                     <p className="text-sm font-bold text-[#1F8A70]">
-                      {p.fromPrice != null ? formatFullInr(p.fromPrice) : '—'}
+                      {p.fromPrice != null ? formatInrExact(p.fromPrice) : '—'}
                     </p>
                   </div>
                   <div className="text-right">

@@ -8,7 +8,7 @@ import {
 } from '../../api/portalApi'
 import { useCart } from '../../context/CartContext'
 import { ApiError } from '../../types/auth'
-import { formatInr } from '../../utils/currency'
+import { formatInrExact } from '../../utils/currency'
 
 const statusBadge: Record<SalesApprovalStatus, string> = {
   'Awaiting Approval': 'bg-amber-100 text-amber-700 dark:bg-amber-900/30 dark:text-amber-400',
@@ -191,7 +191,7 @@ export default function PendingApprovals() {
                       {order.itemCount} item{order.itemCount === 1 ? '' : 's'}
                     </td>
                     <td className="px-4 py-3 font-semibold text-gray-900 dark:text-[#E8EAF0] whitespace-nowrap">
-                      {formatInr(order.grandTotal)}
+                      {formatInrExact(order.payable)}
                     </td>
                     <td className="px-4 py-3 text-gray-500 dark:text-[#8892A4] whitespace-nowrap">{formatDate(order.transactionDate)}</td>
                     <td className="px-4 py-3">

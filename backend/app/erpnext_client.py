@@ -210,8 +210,7 @@ async def erpnext_update_doc(
     Portal holds); the catalogue key is read-only.
 
     NOTE: submit/cancel via this call needs the key's ERPNext user to hold
-    submit + cancel permission on the doctype — see the Sales Invoice read
-    gap already flagged in orders_service. If that permission is missing
+    submit + cancel permission on the doctype. If that permission is missing
     ERPNext answers non-200 and this raises ERPNextUnavailableError.
     """
     url = f"{settings.erpnext_base_url}/api/resource/{quote(doctype, safe='')}/{quote(name, safe='')}"
@@ -437,6 +436,29 @@ async def erpnext_get_count(doctype: str, *, filters: list[Any] | None = None, u
         raise ERPNextUnavailableError(f"ERPNext returned status {response.status_code}")
 
     return int(response.json().get("message", 0))
+
+
+async def erpnext_call_method_get(
+    method: str, params: dict[str, Any] | None = None, *, use_user_token: bool = True
+) -> Any:
+    """GET /api/method/{method} for a read-only whitelisted ERPNext method
+    (e.g. get_taxes_and_charges, get_item_details) and return `message`.
+    Dict/list params are JSON-encoded, as frappe expects. GET only: never
+    use this for a method that writes."""
+    url = f"{settings.erpnext_base_url}/api/method/{method}"
+    encoded = {k: (json.dumps(v) if isinstance(v, (dict, list)) else str(v)) for k, v in (params or {}).items()}
+    headers = _token_auth_header() if use_user_token else _catalogue_auth_header()
+    try:
+        response = await _get_client().get(url, params=encoded, headers=headers)
+    except httpx.HTTPError as exc:
+        logger.warning("ERPNext GET method %s failed: %s", method, exc)
+        raise ERPNextUnavailableError("Could not reach ERPNext") from exc
+
+    if response.status_code != 200:
+        logger.warning("ERPNext GET method %s returned status %s: %s", method, response.status_code, response.text)
+        raise ERPNextUnavailableError(f"ERPNext returned status {response.status_code}")
+
+    return response.json().get("message")
 
 
 async def erpnext_get_doc(

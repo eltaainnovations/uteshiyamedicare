@@ -3,12 +3,11 @@ Sales Invoice doctypes — no local storage, no caching. Mirrors
 distributors_service.py's shape.
 
 Uses the Users-scoped token (use_user_token=True), not the catalogue key.
-Sales Invoice read access was blocked by an ERPNext-side Role Permissions
-Manager gap until 2026-09-29 (confirmed fixed live: real invoice data now
-reads correctly, including the items[].sales_order link back to the
-originating Sales Order) — _find_linked_invoice/outstanding_for_customer
-still degrade to None/unavailable on any ERPNextUnavailableError, but
-that's just the normal transient-failure path now, not a standing gap.
+_find_linked_invoice/outstanding_for_customer degrade to None/unavailable
+on ERPNextUnavailableError (a transient failure).
+
+Amounts: every displayed order/invoice value is tax_service.payable()
+(rounded_total if non-zero, else grand_total); Decimal, never float.
 """
 
 import asyncio
@@ -16,6 +15,7 @@ import logging
 from datetime import date
 from typing import Any
 
+from . import tax_service
 from .erpnext_client import (
     ERPNextNotFoundError,
     ERPNextUnavailableError,
@@ -26,11 +26,24 @@ from .erpnext_client import (
     erpnext_update_doc,
 )
 
+from .money import ZERO, to_decimal
+
 logger = logging.getLogger("orders")
 
 
 
-_LIST_FIELDS = ["name", "customer", "customer_name", "transaction_date", "delivery_date", "status", "grand_total"]
+_LIST_FIELDS = [
+    "name",
+    "customer",
+    "customer_name",
+    "transaction_date",
+    "delivery_date",
+    "status",
+    "grand_total",
+    "net_total",
+    "total_taxes_and_charges",
+    "rounded_total",
+]
 
 # Same fix as products_service._BATCH_SIZE: a big `name in [...]` filter,
 # JSON-encoded into the query string, blows past the request-line length
@@ -110,6 +123,9 @@ def _shape_order_rows(orders: list[dict[str, Any]], counts: dict[str, int] | Non
             "status": o["status"],
             "item_count": counts.get(o["name"], 0) if counts else 0,
             "grand_total": float(o.get("grand_total") or 0),
+            "net_total": to_decimal(o.get("net_total")),
+            "total_taxes_and_charges": to_decimal(o.get("total_taxes_and_charges")),
+            "payable": tax_service.payable(o),
         }
         for o in orders
     ]
@@ -256,7 +272,7 @@ async def completed_orders_summary(
         }
         for o in rows
     ]
-    total_value = sum(o["grand_total"] for o in rows)
+    total_value = float(sum((o["payable"] for o in rows), ZERO))
     return {
         "items": items,
         "stats": {
@@ -428,12 +444,7 @@ async def open_orders_summary(customer: str) -> tuple[int, float]:
 
 async def outstanding_for_customer(customer: str) -> dict[str, Any]:
     """Total unpaid Sales Invoice value + overdue count for one Customer.
-
-    Sales Invoice read is confirmed working as of 2026-09-29 (see module
-    docstring) — this still degrades to zeros with available=False on
-    ERPNextUnavailableError, but that's now just the normal transient-
-    failure path, not a standing permission gap.
-    """
+    Degrades to zeros with available=False on ERPNextUnavailableError."""
     try:
         invoices = await erpnext_get_list(
             "Sales Invoice",
@@ -467,6 +478,9 @@ async def list_invoices(customer: str) -> list[dict[str, Any]]:
             "customer",
             "posting_date",
             "grand_total",
+            "net_total",
+            "total_taxes_and_charges",
+            "rounded_total",
             "outstanding_amount",
             "status",
             "`tabSales Invoice Item`.sales_order as sales_order",
@@ -487,6 +501,9 @@ async def list_invoices(customer: str) -> list[dict[str, Any]]:
                 "gstin": inv.get("billing_address_gstin") or inv.get("tax_id"),
                 "posting_date": inv.get("posting_date"),
                 "grand_total": float(inv.get("grand_total") or 0),
+                "net_total": to_decimal(inv.get("net_total")),
+                "total_taxes_and_charges": to_decimal(inv.get("total_taxes_and_charges")),
+                "payable": tax_service.payable(inv),
                 "outstanding_amount": float(inv.get("outstanding_amount") or 0),
                 "status": inv.get("status") or "Draft",
             }
@@ -513,7 +530,7 @@ async def _find_linked_invoices_batch(order_names: list[str], customer: str) -> 
                     ["customer", "=", customer],
                     ["Sales Invoice Item", "sales_order", "in", chunk],
                 ],
-                fields=["name", "status", "grand_total", "`tabSales Invoice Item`.sales_order"],
+                fields=["name", "status", "grand_total", "rounded_total", "`tabSales Invoice Item`.sales_order"],
                 limit_page_length=0,
                 use_user_token=True,
             )
@@ -524,6 +541,7 @@ async def _find_linked_invoices_batch(order_names: list[str], customer: str) -> 
                         "name": inv["name"],
                         "status": inv["status"],
                         "grand_total": float(inv.get("grand_total") or 0),
+                        "payable": tax_service.payable(inv),
                     }
         except ERPNextUnavailableError as exc:
             logger.warning("Batch invoice lookup failed for customer %s: %s", customer, exc)
@@ -561,9 +579,8 @@ async def get_order_detail(name: str, *, include_invoice: bool = True) -> dict[s
         }
         for row in order.get("sales_team", [])
     ]
-    # The Distributor Portal skips this — the Users-scoped key can't read
-    # Sales Invoice anyway (permission gap), and the screen shows the
-    # invoice column as "Unavailable" statically.
+    # The Distributor Portal skips the linked-invoice lookup here (it has its
+    # own invoice screen and the PDF endpoint does its own lookup).
     invoice = await _find_linked_invoice(order["name"], order["customer"]) if include_invoice else None
 
     return {
@@ -576,4 +593,6 @@ async def get_order_detail(name: str, *, include_invoice: bool = True) -> dict[s
         "items": items,
         "sales_team": sales_team,
         "invoice": invoice,
+        # Single-document fetch: list calls don't return the taxes table.
+        **tax_service.doc_totals(order),
     }

@@ -11,7 +11,8 @@ import {
 import { useCart } from '../../context/CartContext'
 import { ApiError } from '../../types/auth'
 import type { OrderDetail } from '../../api/ordersApi'
-import { formatInr } from '../../utils/currency'
+import { formatInr, formatInrExact } from '../../utils/currency'
+import { OrderTotalsSummary } from '../common/OrderTotals'
 import Pagination from '../common/Pagination'
 
 const PAGE_SIZE = 20
@@ -93,12 +94,15 @@ function DetailModal({ name, onClose }: { name: string; onClose: () => void }) {
                           ×{it.qty}
                         </td>
                         <td className="py-2 pl-3 text-xs font-semibold text-gray-900 dark:text-[#E8EAF0] whitespace-nowrap text-right">
-                          {formatInr(it.amount)}
+                          {formatInrExact(it.amount)}
                         </td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
+              </div>
+              <div className="bg-gray-50 dark:bg-[#161921] rounded-[8px] p-3">
+                <OrderTotalsSummary totals={detail.totals} />
               </div>
             </>
           )}
@@ -316,7 +320,7 @@ export default function DistCompletedOrders() {
                       </p>
                     </td>
                     <td className="px-5 py-3.5 text-xs font-bold text-gray-900 dark:text-[#E8EAF0] whitespace-nowrap">
-                      {formatInr(o.grandTotal)}
+                      {formatInrExact(o.payable)}
                     </td>
                     <td className="px-5 py-3.5 text-xs whitespace-nowrap">
                       {o.invoice ? (

@@ -29,6 +29,7 @@ from .. import (
     maruti_service,
     orders_service,
     products_service,
+    tax_service,
     users_service,
 )
 
@@ -44,7 +45,10 @@ from ..erpnext_client import (
     erpnext_get_doc,
 )
 from ..maruti_client import MarutiAuthError, MarutiUnavailableError
+from ..money import ZERO, q2, to_decimal
 from ..schemas import (
+    CartQuoteIn,
+    CartQuoteOut,
     DistributorDetailOut,
     EndUserRecordCreate,
     EndUserRecordFeedbackUpdate,
@@ -219,22 +223,15 @@ async def create_sales_order(
     Rates are always resolved server-side via the same customer-scoped
     Item Price lookup the catalogue/reorder use — never trusted from the
     request — so a caller can't submit an arbitrary price.
+
+    GST: ERPNext fills taxes_and_charges on a REST-created order but leaves
+    the taxes table empty (0 tax), so we send the resolved template AND its
+    rows; ERPNext fills item_tax_template/item_tax_rate on the lines and
+    computes the amounts. The totals returned are ERPNext's, from the
+    created document — never our estimate.
     """
     customer = _scoped_customer(scope)
-    item_codes = [item.item_code for item in payload.items]
-    try:
-        prices = await products_service._scoped_prices_by_item_code(item_codes, customer=customer)
-    except ERPNextUnavailableError as exc:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
-
-    order_items = []
-    for item in payload.items:
-        rate = prices.get(item.item_code, {}).get("price")
-        if rate is None:
-            raise HTTPException(
-                status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"No price found for item {item.item_code}"
-            )
-        order_items.append({"item_code": item.item_code, "qty": item.qty, "rate": rate})
+    order_items = await _priced_lines(payload.items, customer)
 
     # ERPNext makes Sales Team mandatory on Sales Order (confirmed via a
     # live MandatoryError when it was omitted) — pulled from the Customer's
@@ -253,13 +250,25 @@ async def create_sales_order(
             detail="This distributor has no Sales Team configured in ERPNext — contact your administrator.",
         )
 
+    try:
+        template = await tax_service.resolve_sales_tax_template(customer)
+        tax_rows = await tax_service.template_rows(template)
+    except tax_service.TaxResolutionError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except ERPNextUnavailableError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+
     doc = {
         "customer": customer,
         "branch": "CTM",
         "transaction_date": payload.transaction_date.isoformat(),
         "delivery_date": (payload.delivery_date or payload.transaction_date).isoformat(),
-        "items": order_items,
+        "items": [{**line, "rate": float(line["rate"])} for line in order_items],
         "sales_team": sales_team,
+        "taxes_and_charges": template,
+        "taxes": [
+            {k: row[k] for k in ("charge_type", "account_head", "description", "rate")} for row in tax_rows
+        ],
     }
     try:
         created = await erpnext_create_doc("Sales Order", doc)
@@ -268,20 +277,25 @@ async def create_sales_order(
     except ERPNextUnavailableError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
+    created = await _with_totals(created)
+    totals = tax_service.doc_totals(created)
+    email_items = _email_lines(created, order_items)
+
     if scope.role == "distributor":
         try:
             await orders_service.set_order_docstatus(created["name"], 1, expected_customer=customer)
         except (ERPNextNotFoundError, ERPNextUnavailableError):
-            return SalesOrderCreateOut(name=created["name"], status="Draft")
+            return SalesOrderCreateOut(name=created["name"], status="Draft", **totals)
         background_tasks.add_task(
             email_service.send_order_confirmation_email,
             to=current[0].email,
             order_name=created["name"],
             distributor_name=customer_doc.get("customer_name") or current[0].name,
-            items=order_items,
+            items=email_items,
+            totals=totals,
             order_date=payload.transaction_date.isoformat(),
         )
-        return SalesOrderCreateOut(name=created["name"], status="Submitted")
+        return SalesOrderCreateOut(name=created["name"], status="Submitted", **totals)
 
     # Notify linked distributor(s) that an order is awaiting approval
     try:
@@ -289,7 +303,6 @@ async def create_sales_order(
         if not dist_emails and customer_doc.get("email_id"):
             dist_emails = [customer_doc["email_id"]]
 
-        grand_total = sum(item["qty"] * item["rate"] for item in order_items)
         dist_name = customer_doc.get("customer_name") or customer
         sp_name = scope.user_name or scope.user_email or "Sales Representative"
 
@@ -299,14 +312,85 @@ async def create_sales_order(
                 order_name=created["name"],
                 distributor_name=dist_name,
                 sales_person_name=sp_name,
-                items=order_items,
-                grand_total=grand_total,
+                items=email_items,
+                totals=totals,
                 delivery_date=doc["delivery_date"],
             )
     except Exception as exc:
         logger.warning("Could not send order approval request email for %s: %s", created["name"], exc)
 
-    return SalesOrderCreateOut(name=created["name"], status=created.get("status", "Draft"))
+    return SalesOrderCreateOut(name=created["name"], status=created.get("status", "Draft"), **totals)
+
+
+async def _priced_lines(items: list, customer: str) -> list[dict]:
+    """[{item_code, qty, rate: Decimal}] with rates from the customer-scoped
+    Item Price lookup (never from the request). 422 if an item has no price."""
+    try:
+        prices = await products_service._scoped_prices_by_item_code(
+            [item.item_code for item in items], customer=customer
+        )
+    except ERPNextUnavailableError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    lines = []
+    for item in items:
+        rate = prices.get(item.item_code, {}).get("price")
+        if rate is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY, detail=f"No price found for item {item.item_code}"
+            )
+        lines.append({"item_code": item.item_code, "qty": item.qty, "rate": to_decimal(rate)})
+    return lines
+
+
+async def _with_totals(created: dict) -> dict:
+    """The create response normally carries ERPNext's computed totals and
+    taxes table; re-read the document only if it doesn't."""
+    if "taxes" in created and "grand_total" in created:
+        return created
+    try:
+        return await erpnext_get_doc("Sales Order", created["name"], use_user_token=True)
+    except (ERPNextNotFoundError, ERPNextUnavailableError) as exc:
+        logger.warning("Could not re-read Sales Order %s for totals: %s", created.get("name"), exc)
+        return created
+
+
+def _email_lines(created: dict, fallback: list[dict]) -> list[dict]:
+    """Lines for the emails, from the created document (ERPNext's rate and
+    amount), else from what we sent."""
+    rows = created.get("items") or []
+    if rows:
+        return [
+            {
+                "item_code": r.get("item_code"),
+                "qty": to_decimal(r.get("qty")),
+                "rate": to_decimal(r.get("rate")),
+                "amount": to_decimal(r.get("amount")),
+            }
+            for r in rows
+        ]
+    return [{**l, "qty": to_decimal(l["qty"]), "amount": q2(to_decimal(l["qty"]) * l["rate"])} for l in fallback]
+
+
+@router.post("/cart/quote", response_model=CartQuoteOut)
+async def cart_quote(payload: CartQuoteIn, scope: DistributorScope = Depends(get_current_distributor)) -> CartQuoteOut:
+    """ESTIMATED GST and totals for a cart — read-only toward ERPNext; the
+    real amounts come from ERPNext when the order is created. A distributor
+    always quotes for their own Customer (any `customer` in the body is
+    ignored); a Sales Person may name one of their own linked distributors
+    and otherwise gets the same Customer create_sales_order would use."""
+    customer = _scoped_customer(scope)
+    if scope.role == "sales_person" and payload.customer:
+        if payload.customer not in scope.distributor_ids:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, detail="Distributor not found")
+        customer = payload.customer
+    lines = await _priced_lines(payload.items, customer)
+    try:
+        result = await tax_service.estimate_totals(customer, None, lines)
+    except tax_service.TaxResolutionError as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except ERPNextUnavailableError as exc:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+    return CartQuoteOut(**result)
 
 
 _SALES_APPROVAL_STATUS_MAP = {"Draft": "Awaiting Approval", "Cancelled": "Rejected"}
@@ -343,6 +427,7 @@ async def sales_approvals(scope: DistributorScope = Depends(get_current_distribu
             customer_name=row["customer_name"],
             item_count=row["item_count"],
             grand_total=row["grand_total"],
+            payable=row["payable"],
             transaction_date=row["transaction_date"],
             status=_approval_status(row["status"]),
         )
@@ -431,6 +516,7 @@ async def sales_order_history(
             customer_name=row["customer_name"],
             item_count=row["item_count"],
             grand_total=row["grand_total"],
+            payable=row["payable"],
             transaction_date=row["transaction_date"],
             status=_order_history_status(row["status"]),
         )
@@ -632,7 +718,7 @@ async def list_my_invoices(scope: DistributorScope = Depends(get_current_distrib
     except ERPNextUnavailableError as exc:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
 
-    total_invoiced = sum(r["grand_total"] for r in rows if r["status"] != "Cancelled")
+    total_invoiced = float(sum((r["payable"] for r in rows if r["status"] != "Cancelled"), ZERO))
     overdue = sum(r["outstanding_amount"] for r in rows if r["status"] == "Overdue")
     pending = sum(r["outstanding_amount"] for r in rows if r["outstanding_amount"] > 0 and r["status"] != "Overdue")
 

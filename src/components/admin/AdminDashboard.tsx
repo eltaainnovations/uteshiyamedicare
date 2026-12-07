@@ -40,7 +40,7 @@ import { fetchOrders, type OrderListItem } from '../../api/ordersApi'
 import { fetchProducts } from '../../api/productsApi'
 import { useChartTheme } from '../../context/ThemeContext'
 import { clearAsyncDataCache, useAsyncData } from '../../hooks/useAsyncData'
-import { formatInr } from '../../utils/currency'
+import { formatInr, formatInrExact } from '../../utils/currency'
 import ChartSkeleton from '../common/ChartSkeleton'
 import DistributorTypeahead from '../common/DistributorTypeahead'
 import ErrorBlock from '../common/ErrorBlock'
@@ -559,7 +559,7 @@ export default function AdminDashboard() {
                     </td>
                     <td className="px-5 py-3.5 text-xs text-gray-700 dark:text-[#8892A4]">{o.itemCount} items</td>
                     <td className="px-5 py-3.5 text-xs font-semibold text-gray-900 dark:text-[#E8EAF0]">
-                      {formatInr(o.grandTotal)}
+                      {formatInrExact(o.payable)}
                     </td>
                     <td className="px-5 py-3.5">
                       <span

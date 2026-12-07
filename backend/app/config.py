@@ -122,6 +122,17 @@ class Settings(BaseSettings):
     erpnext_catalogue_api_key: str = ""
     erpnext_catalogue_api_secret: str = ""
 
+    # GST on portal orders (see tax_service.py). The company every portal
+    # Sales Order is booked under, its GST state (code + name), and the two
+    # Sales Taxes and Charges Templates chosen between by comparing the
+    # customer's billing state with the company's. ERPNext has no default
+    # template, so the portal picks one explicitly.
+    erpnext_company: str = "UTESHIYA MEDICARE PVT LTD"
+    company_gst_state_code: str = "24"
+    company_gst_state: str = "Gujarat"
+    tax_template_in_state: str = "Output GST In-state - UMPL"
+    tax_template_out_state: str = "Output GST Out-state - UMPL"
+
     # Where the "approve this new user" email goes.
     admin_approval_email: str = "jaliapoojan@gmail.com"
 
