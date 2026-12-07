@@ -12,6 +12,10 @@ export interface OrderListItem {
   status: string
   itemCount: number
   grandTotal: number
+  /** What the customer pays: rounded_total if non-zero, else grand_total (from the API). */
+  payable: number
+  netTotal: number
+  totalTaxes: number
 }
 
 export interface OrderListPage {
@@ -39,6 +43,58 @@ export interface OrderInvoice {
   name: string
   status: string
   grandTotal: number
+  payable: number
+}
+
+export interface OrderTax {
+  description: string
+  /** Applied rate(s), e.g. "5%" (from ERPNext's item-wise detail); "" if unknown. */
+  rateLabel: string
+  taxAmount: number
+}
+
+/** ERPNext's own totals for one order (single-document fetch). */
+export interface OrderTotals {
+  netTotal: number
+  totalTaxes: number
+  taxes: OrderTax[]
+  grandTotal: number
+  roundedTotal: number
+  roundingAdjustment: number
+  payable: number
+}
+
+export interface OrderTotalsBody {
+  net_total: number
+  total_taxes_and_charges: number
+  taxes: { description: string; rate: number; rate_label: string; tax_amount: number }[]
+  grand_total: number
+  rounded_total: number
+  rounding_adjustment: number
+  payable: number
+}
+
+export function mapOrderTotals(b: OrderTotalsBody): OrderTotals {
+  return {
+    netTotal: b.net_total,
+    totalTaxes: b.total_taxes_and_charges,
+    taxes: b.taxes.map((t) => ({ description: t.description, rateLabel: t.rate_label, taxAmount: t.tax_amount })),
+    grandTotal: b.grand_total,
+    roundedTotal: b.rounded_total,
+    roundingAdjustment: b.rounding_adjustment,
+    payable: b.payable,
+  }
+}
+
+export interface OrderInvoiceBody {
+  name: string
+  status: string
+  grand_total: number
+  payable: number
+}
+
+export function mapOrderInvoice(i: OrderInvoiceBody | null): OrderInvoice | null {
+  return i ? { name: i.name, status: i.status, grandTotal: i.grand_total, payable: i.payable } : null
 }
 
 export interface OrderDetail {
@@ -51,6 +107,7 @@ export interface OrderDetail {
   items: OrderItem[]
   salesTeam: OrderSalesPerson[]
   invoice: OrderInvoice | null
+  totals: OrderTotals
 }
 
 interface OrderListItemBody {
@@ -62,6 +119,9 @@ interface OrderListItemBody {
   status: string
   item_count: number
   grand_total: number
+  payable: number
+  net_total: number
+  total_taxes_and_charges: number
 }
 
 interface OrderListResponseBody {
@@ -72,7 +132,7 @@ interface OrderListResponseBody {
   statuses: string[]
 }
 
-interface OrderDetailBody {
+interface OrderDetailBody extends OrderTotalsBody {
   name: string
   customer: string
   customer_name: string | null
@@ -81,7 +141,7 @@ interface OrderDetailBody {
   status: string
   items: { item_code: string; item_name: string | null; qty: number; rate: number; amount: number }[]
   sales_team: { sales_person: string; allocated_percentage: number }[]
-  invoice: { name: string; status: string; grand_total: number } | null
+  invoice: OrderInvoiceBody | null
 }
 
 async function request<T>(path: string): Promise<T> {
@@ -136,6 +196,9 @@ export async function fetchOrders(
       status: o.status,
       itemCount: o.item_count,
       grandTotal: o.grand_total,
+      payable: o.payable,
+      netTotal: o.net_total,
+      totalTaxes: o.total_taxes_and_charges,
     })),
     total: body.total,
     page: body.page,
@@ -164,8 +227,7 @@ export async function fetchOrderDetail(name: string): Promise<OrderDetail> {
       salesPerson: s.sales_person,
       allocatedPercentage: s.allocated_percentage,
     })),
-    invoice: body.invoice
-      ? { name: body.invoice.name, status: body.invoice.status, grandTotal: body.invoice.grand_total }
-      : null,
+    invoice: mapOrderInvoice(body.invoice),
+    totals: mapOrderTotals(body),
   }
 }

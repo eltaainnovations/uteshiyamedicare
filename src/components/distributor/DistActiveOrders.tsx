@@ -15,7 +15,8 @@ import { useNavigate } from 'react-router-dom'
 import { fetchActiveOrders, fetchPortalOrderDetail } from '../../api/portalApi'
 import type { OrderDetail, OrderListItem } from '../../api/ordersApi'
 import { ApiError } from '../../types/auth'
-import { formatInr } from '../../utils/currency'
+import { formatInrExact } from '../../utils/currency'
+import { OrderTotalsSummary } from '../common/OrderTotals'
 import Pagination from '../common/Pagination'
 
 const PAGE_SIZE = 10
@@ -96,9 +97,11 @@ function DetailDrawer({ name, onClose }: { name: string; onClose: () => void }) 
                   ))}
                 </div>
               </div>
+              <div className="bg-gray-50 dark:bg-[#161921] rounded-[8px] p-3">
+                <OrderTotalsSummary totals={detail.totals} />
+              </div>
               <div className="grid grid-cols-2 gap-3">
                 {[
-                  ['Value', formatInr(detail.items.reduce((s, i) => s + i.amount, 0))],
                   ['Status', detail.status],
                   ['Order Date', detail.transactionDate ?? '—'],
                   ['Expected Delivery', detail.deliveryDate ?? '—'],
@@ -230,7 +233,7 @@ export default function DistActiveOrders() {
             <div className="flex items-center justify-between mt-4">
               <div>
                 <p className="text-xs text-gray-400 dark:text-[#5A6075]">Order Value</p>
-                <p className="text-base font-bold text-gray-900 dark:text-[#E8EAF0]">{formatInr(o.grandTotal)}</p>
+                <p className="text-base font-bold text-gray-900 dark:text-[#E8EAF0]">{formatInrExact(o.payable)}</p>
               </div>
               <div className="text-right">
                 <p className="text-xs text-gray-400 dark:text-[#5A6075]">Expected Delivery</p>

@@ -1,13 +1,22 @@
 import { Check, Info, Search } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { createSalesOrder, fetchDistributorProfile, fetchPortalProducts, type PortalProduct, type PortalWelcome } from '../../api/portalApi'
+import {
+  createSalesOrder,
+  fetchDistributorProfile,
+  fetchPortalProducts,
+  type PortalProduct,
+  type PortalWelcome,
+  type SalesOrderCreateResult,
+} from '../../api/portalApi'
 import { ProductCard } from '../distributor/DistProductCatalogue'
 import { clearAsyncDataCache, useAsyncData } from '../../hooks/useAsyncData'
 import { useCart } from '../../context/CartContext'
+import { useCartQuote } from '../../hooks/useCartQuote'
 import { ApiError } from '../../types/auth'
-import { formatInr } from '../../utils/currency'
+import { formatInrExact } from '../../utils/currency'
 import ErrorBlock from '../common/ErrorBlock'
+import { CartTotalsSummary, OrderTotalsSummary } from '../common/OrderTotals'
 import PageSizeSelect from '../common/PageSizeSelect'
 import Pagination from '../common/Pagination'
 import QtyInput from '../common/QtyInput'
@@ -118,6 +127,7 @@ function ConfirmDistributorStep({ onContinue }: { onContinue: () => void }) {
 // isn't mounted for this role).
 function AddProductsStep({ onBack, onContinue }: { onBack: () => void; onContinue: () => void }) {
   const { items, subtotal, setQty, remove } = useCart()
+  const { quote, loading: quoteLoading, error: quoteError } = useCartQuote(items)
 
   const [searchInput, setSearchInput] = useState('')
   const [search, setSearch] = useState('')
@@ -246,7 +256,7 @@ function AddProductsStep({ onBack, onContinue }: { onBack: () => void; onContinu
                   </div>
                   <div className="flex items-center gap-1.5 flex-shrink-0">
                     <span className="text-xs font-semibold text-gray-900 dark:text-[#E8EAF0]">
-                      {formatInr(line.price * line.qty)}
+                      {formatInrExact(line.price * line.qty)}
                     </span>
                     <button onClick={() => remove(line.itemCode)} className="text-red-400 hover:text-red-500 text-xs">
                       ×
@@ -255,10 +265,12 @@ function AddProductsStep({ onBack, onContinue }: { onBack: () => void; onContinu
                 </div>
               ))}
               <div className="border-t border-gray-100 dark:border-[#252836] pt-2 mt-2">
-                <div className="flex justify-between text-xs text-gray-500 dark:text-[#8892A4]">
-                  <span>Subtotal</span>
-                  <span>{formatInr(subtotal)}</span>
-                </div>
+                <CartTotalsSummary
+                  placeholderSubtotal={subtotal}
+                  quote={quote}
+                  loading={quoteLoading}
+                  error={quoteError}
+                />
               </div>
             </div>
           )}
@@ -289,7 +301,8 @@ function ReviewStep({
   const [deliveryDate, setDeliveryDate] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
-  const [submitted, setSubmitted] = useState<{ name: string; status: string } | null>(null)
+  const [submitted, setSubmitted] = useState<SalesOrderCreateResult | null>(null)
+  const { quote, loading: quoteLoading, error: quoteError } = useCartQuote(items, { enabled: !submitted })
 
   async function handleSubmit() {
     setSubmitting(true)
@@ -321,6 +334,15 @@ function ReviewStep({
           <span className="font-mono font-semibold text-gray-900 dark:text-[#E8EAF0]">{submitted.name}</span> ·{' '}
           {submitted.status}
         </p>
+        <div className="max-w-xs mx-auto text-left">
+          {submitted.totals ? (
+            <OrderTotalsSummary totals={submitted.totals} />
+          ) : (
+            <p className="text-xs text-gray-500 dark:text-[#8892A4]">
+              Totals aren't available right now. The order was created; open it from Order History to see its GST and total.
+            </p>
+          )}
+        </div>
         <div className="flex flex-col sm:flex-row gap-3 justify-center pt-2">
           <button
             onClick={() => navigate('/sales/pending-approvals')}
@@ -391,8 +413,8 @@ function ReviewStep({
                 <td className="px-4 py-3 text-gray-900 dark:text-[#E8EAF0] font-medium">{item.name}</td>
                 <td className="px-4 py-3 text-gray-500 dark:text-[#8892A4] font-mono text-xs">{item.itemCode}</td>
                 <td className="px-4 py-3 text-gray-900 dark:text-[#E8EAF0]">{item.qty}</td>
-                <td className="px-4 py-3 text-gray-900 dark:text-[#E8EAF0]">{formatInr(item.price)}</td>
-                <td className="px-4 py-3 font-semibold text-gray-900 dark:text-[#E8EAF0]">{formatInr(item.price * item.qty)}</td>
+                <td className="px-4 py-3 text-gray-900 dark:text-[#E8EAF0]">{formatInrExact(item.price)}</td>
+                <td className="px-4 py-3 font-semibold text-gray-900 dark:text-[#E8EAF0]">{formatInrExact(item.price * item.qty)}</td>
               </tr>
             ))}
           </tbody>
@@ -400,12 +422,8 @@ function ReviewStep({
       </div>
 
       {/* Totals */}
-      <div className="bg-gray-50 dark:bg-[#161921] rounded-[8px] p-4 space-y-1">
-        <div className="flex justify-between text-base font-bold text-gray-900 dark:text-[#E8EAF0]">
-          <span>Subtotal</span>
-          <span>{formatInr(subtotal)}</span>
-        </div>
-        <p className="text-[11px] text-gray-400 dark:text-[#5A6075]">Final tax will be calculated by the system.</p>
+      <div className="bg-gray-50 dark:bg-[#161921] rounded-[8px] p-4">
+        <CartTotalsSummary placeholderSubtotal={subtotal} quote={quote} loading={quoteLoading} error={quoteError} />
       </div>
 
       {/* Info Banner */}
